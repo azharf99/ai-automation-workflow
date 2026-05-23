@@ -1,12 +1,13 @@
 import json
 from typing import List, Optional
 from groq import Groq
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from core.domain.entities import VideoConcept, VideoScript
 from core.ports.llm import LLMPort
 
 class GroqLLMAdapter(LLMPort):
-    def __init__(self, api_key: str, model_name: str = "llama3-70b-8192"):
+    def __init__(self, api_key: str, model_name: str = "llama-3.3-70b-versatile"):
         self.client = Groq(api_key=api_key)
         self.model_name = model_name
 
@@ -82,16 +83,19 @@ class GroqLLMAdapter(LLMPort):
 
 
 class GeminiLLMAdapter(LLMPort):
-    def __init__(self, api_key: str, model_name: str = "gemini-1.5-pro"):
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel(
-            model_name=model_name,
-            generation_config={"response_mime_type": "application/json"}
-        )
+    def __init__(self, api_key: str, model_name: str = "gemini-2.5-flash"):
+        self.client = genai.Client(api_key=api_key)
+        self.model_name = model_name
 
     def _call_llm_json(self, system_prompt: str, user_prompt: str) -> dict:
-        prompt = f"System Instruction: {system_prompt}\n\nUser Request:\n{user_prompt}"
-        response = self.model.generate_content(prompt)
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                system_instruction=system_prompt
+            )
+        )
         return json.loads(response.text)
 
     def generate_concept(self, theme: str, target_audience: str, avatar_description: str) -> VideoConcept:

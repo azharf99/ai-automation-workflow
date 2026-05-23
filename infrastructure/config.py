@@ -16,7 +16,7 @@ class AppConfig:
     TTS_PROVIDER = os.getenv("TTS_PROVIDER", "edge").lower()    # 'edge' or 'elevenlabs'
     
     # Model/Voice details
-    LLM_MODEL = os.getenv("LLM_MODEL", "llama3-70b-8192")
+    LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
     TTS_VOICE = os.getenv("TTS_VOICE", "id-ID-ArdiNeural") # default edge-tts Indonesian voice
 
     # Higgsfield config
