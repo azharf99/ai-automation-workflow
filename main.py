@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from infrastructure.config import AppConfig
 from adapters.llm_adapters import GroqLLMAdapter, GeminiLLMAdapter
-from adapters.tts_adapters import EdgeTTSAdapter, ElevenLabsTTSAdapter
+from adapters.tts_adapters import EdgeTTSAdapter, ElevenLabsTTSAdapter, GeminiTTSAdapter
 from adapters.video_higgsfield import HiggsfieldVideoGenAdapter
 from adapters.assembler_moviepy import MoviePyAssemblerAdapter
 from core.use_cases.generate_video import GenerateVideoUseCase
@@ -31,7 +31,12 @@ def main():
     print("=============================================================")
     print(f"[*] Dry-Run Mode: {AppConfig.DRY_RUN}")
     print(f"[*] LLM Provider: {AppConfig.LLM_PROVIDER.upper()} (Model: {AppConfig.LLM_MODEL})")
-    print(f"[*] TTS Provider: {AppConfig.TTS_PROVIDER.upper()} (Voice: {AppConfig.TTS_VOICE})")
+    if AppConfig.HIGGSFIELD_ALL_IN_ONE:
+        print(f"[*] Pipeline Mode: Higgsfield All-in-One (Model: {AppConfig.HIGGSFIELD_MODEL})")
+        print(f"[*] TTS Provider: None (Handled by Higgsfield)")
+    else:
+        print(f"[*] Pipeline Mode: Mixed (TTS + Video Assembly)")
+        print(f"[*] TTS Provider: {AppConfig.TTS_PROVIDER.upper()} (Voice: {AppConfig.TTS_VOICE})")
     print(f"[*] Output Directory: {AppConfig.OUTPUT_DIR}")
     print("=============================================================\n")
 
@@ -117,6 +122,19 @@ def main():
             tts_adapter = EdgeTTSAdapter(default_voice="id-ID-ArdiNeural")
         else:
             tts_adapter = ElevenLabsTTSAdapter(api_key=AppConfig.ELEVENLABS_API_KEY, default_voice=AppConfig.TTS_VOICE)
+    elif AppConfig.TTS_PROVIDER == "gemini":
+        if AppConfig.DRY_RUN and not AppConfig.GEMINI_API_KEY:
+            print("[*] Dry-run enabled and no Gemini key. Falling back to EdgeTTS for voiceover.")
+            tts_adapter = EdgeTTSAdapter(default_voice="id-ID-ArdiNeural")
+        else:
+            # Check if voice name is supported in prebuilt voices, otherwise fallback to "Puck"
+            gemini_voice = AppConfig.TTS_VOICE if AppConfig.TTS_VOICE in ["Aoede", "Puck", "Charon", "Kore", "Fenrir"] else "Puck"
+            # We default to gemini-3.1-flash-tts-preview for high-quality TTS
+            tts_adapter = GeminiTTSAdapter(
+                api_key=AppConfig.GEMINI_API_KEY, 
+                default_voice=gemini_voice, 
+                model_name="gemini-3.1-flash-tts-preview"
+            )
     else:
         print(f"[-] Unsupported TTS Provider: {AppConfig.TTS_PROVIDER}")
         sys.exit(1)
@@ -125,7 +143,8 @@ def main():
     video_gen_adapter = HiggsfieldVideoGenAdapter(
         cli_path=AppConfig.HIGGSFIELD_CLI_PATH,
         dry_run=AppConfig.DRY_RUN,
-        dummy_video_path=AppConfig.DUMMY_VIDEO_PATH
+        dummy_video_path=AppConfig.DUMMY_VIDEO_PATH,
+        model_name=AppConfig.HIGGSFIELD_MODEL
     )
 
     # Video Assembler Adapter (MoviePy uses local FFmpeg via imageio-ffmpeg automatically)
@@ -138,7 +157,8 @@ def main():
         video_gen_port=video_gen_adapter,
         assembler_port=assembler_adapter,
         avatar_description=AppConfig.AVATAR_DESCRIPTION,
-        avatar_image_path=AppConfig.AVATAR_IMAGE_PATH
+        avatar_image_path=AppConfig.AVATAR_IMAGE_PATH,
+        all_in_one=AppConfig.HIGGSFIELD_ALL_IN_ONE
     )
 
     # 3. Run Pipeline

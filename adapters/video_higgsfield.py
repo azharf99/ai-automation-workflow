@@ -1,32 +1,34 @@
 import subprocess
 import os
 import shutil
+import json
+import urllib.request
 from typing import Optional
 from pathlib import Path
 from core.ports.video_gen import VideoGenPort
 
 class HiggsfieldVideoGenAdapter(VideoGenPort):
-    def __init__(self, cli_path: str = "higgsfield", dry_run: bool = False, dummy_video_path: Optional[str] = None):
+    def __init__(self, cli_path: str = "higgsfield", dry_run: bool = False, dummy_video_path: Optional[str] = None, model_name: str = "seedance_2_0"):
         """
         :param cli_path: Path to the higgsfield executable (default is 'higgsfield' in PATH).
         :param dry_run: If True, uses dummy videos for testing without calling the real CLI.
         :param dummy_video_path: Path to a placeholder video file used in dry-run mode.
+        :param model_name: Higgsfield model name to use for generation (default is 'seedance_2_0').
         """
         self.cli_path = cli_path
         self.dry_run = dry_run
         self.dummy_video_path = dummy_video_path
+        self.model_name = model_name
 
     def generate_video(self, prompt: str, output_path: str, avatar_image_path: Optional[str] = None) -> str:
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
         if self.dry_run:
-            print(f"[Dry-Run] Mocking Higgsfield video generation for prompt: '{prompt}'")
+            print(f"[Dry-Run] Mocking Higgsfield video generation with model '{self.model_name}' for prompt: '{prompt[:60]}...'")
             if self.dummy_video_path and os.path.exists(self.dummy_video_path):
                 shutil.copy(self.dummy_video_path, output_path)
             else:
-                # Create a simple 3-second black/dummy video if no dummy video exists (using moviepy or simply copying a sample)
-                # For safety, let's create a minimal file or download/copy one.
-                # Since we have moviepy installed, we can generate a 3-second black clip if dummy_video_path is missing.
+                # Create a simple 5-second black/dummy video if no dummy video exists (using moviepy)
                 try:
                     from moviepy import ColorClip
                     clip = ColorClip(size=(640, 480), color=(50, 50, 50), duration=5)
@@ -38,13 +40,11 @@ class HiggsfieldVideoGenAdapter(VideoGenPort):
             return output_path
 
         # Construct Higgsfield command
-        # Expected command format: higgsfield generate video --prompt "..." --output "..."
-        # If avatar image reference is provided: --image "..." or similar.
-        cmd = [self.cli_path, "generate", "video", "--prompt", prompt, "--output", output_path]
+        # Expected command format: higgsfield generate create <model> --prompt "..." --wait --json [--image "..."]
+        cmd = [self.cli_path, "generate", "create", self.model_name, "--prompt", prompt, "--wait", "--json"]
         
         if avatar_image_path:
-            # We assume --image is the flag for image-to-video / character reference in Higgsfield CLI
-            # Make sure paths are double-quoted or passed cleanly via list.
+            # Pass image for talking head consistency/reference
             cmd.extend(["--image", avatar_image_path])
 
         print(f"[*] Running Higgsfield CLI command: {' '.join(cmd)}")
@@ -59,7 +59,7 @@ class HiggsfieldVideoGenAdapter(VideoGenPort):
                 text=True,
                 shell=True # Shell=True is usually safer on Windows for globally installed CLI packages
             )
-            print(f"[+] Higgsfield CLI stdout: {result.stdout}")
+            stdout_str = result.stdout
             if result.stderr:
                 print(f"[!] Higgsfield CLI stderr: {result.stderr}")
         except subprocess.CalledProcessError as e:
@@ -68,7 +68,34 @@ class HiggsfieldVideoGenAdapter(VideoGenPort):
             print(f"[-] Command error: {e.stderr}")
             raise RuntimeError(f"Higgsfield CLI error: {e.stderr or e.stdout}")
 
+        # Parse JSON output from Higgsfield CLI to find result_url
+        try:
+            data = json.loads(stdout_str.strip())
+        except Exception as e:
+            # Fallback: find the first '{' and last '}' to extract JSON in case of extra console logs
+            start_idx = stdout_str.find("{")
+            end_idx = stdout_str.rfind("}")
+            if start_idx != -1 and end_idx != -1:
+                try:
+                    data = json.loads(stdout_str[start_idx:end_idx+1])
+                except Exception as inner_e:
+                    raise RuntimeError(f"Failed to parse JSON from stdout. Error: {e}. Raw stdout:\n{stdout_str}")
+            else:
+                raise RuntimeError(f"No JSON object found in Higgsfield CLI stdout. Raw stdout:\n{stdout_str}")
+
+        result_url = data.get("result_url")
+        if not result_url:
+            raise RuntimeError(f"Higgsfield job completed but result_url is missing from the output JSON. JSON data: {data}")
+
+        # Download the generated video from the URL to output_path
+        print(f"[*] Downloading generated video from Higgsfield: {result_url}")
+        try:
+            urllib.request.urlretrieve(result_url, output_path)
+            print(f"[+] Download complete: {output_path}")
+        except Exception as e:
+            raise RuntimeError(f"Failed to download video from {result_url}: {e}")
+
         if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
-            raise RuntimeError("Higgsfield CLI finished but the output video file was not created or is empty.")
+            raise RuntimeError("Downloaded video file is empty or does not exist.")
 
         return output_path

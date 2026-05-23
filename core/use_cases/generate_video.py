@@ -15,7 +15,8 @@ class GenerateVideoUseCase:
         video_gen_port: VideoGenPort,
         assembler_port: VideoAssemblerPort,
         avatar_description: str,
-        avatar_image_path: Optional[str] = None
+        avatar_image_path: Optional[str] = None,
+        all_in_one: bool = False
     ):
         self.llm_port = llm_port
         self.tts_port = tts_port
@@ -23,6 +24,7 @@ class GenerateVideoUseCase:
         self.assembler_port = assembler_port
         self.avatar_description = avatar_description
         self.avatar_image_path = avatar_image_path
+        self.all_in_one = all_in_one
 
     def execute_single(self, concept: VideoConcept, output_dir: str, voice_name: Optional[str] = None) -> GeneratedAssets:
         """
@@ -42,6 +44,30 @@ class GenerateVideoUseCase:
         audio_file = str(temp_dir / f"{safe_angle}_voice.mp3")
         video_file = str(temp_dir / f"{safe_angle}_raw.mp4")
         final_video_file = str(out_path / f"{safe_angle}_final.mp4")
+
+        if self.all_in_one:
+            # Higgsfield All-in-One mode constructs a talking avatar prompt
+            combined_prompt = (
+                f"Use the uploaded reference image as the exact character identity and visual reference. "
+                f"Keep the character consistent: {self.avatar_description}. "
+                f"Create a talking-head video, vertical format (9:16), matching the avatar style. "
+                f"The character is looking directly into the camera and talking.\n"
+                f"Dialogue in Indonesian:\n\"{script.voiceover_text}\"\n"
+                f"Mouth movement must match the Indonesian words precisely."
+            )
+            print("[*] Generating all-in-one talking avatar video with Higgsfield...")
+            video_path = self.video_gen_port.generate_video(
+                combined_prompt,
+                final_video_file,
+                self.avatar_image_path
+            )
+            return GeneratedAssets(
+                concept=concept,
+                script=script,
+                audio_path=None,
+                video_path=video_path,
+                output_path=video_path
+            )
 
         print("[*] Generating voiceover audio...")
         audio_path = self.tts_port.generate_audio(script.voiceover_text, audio_file, voice_name)
